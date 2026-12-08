@@ -1524,6 +1524,8 @@ static int ntb_transport_probe(struct ntb_client *self, struct ntb_dev *ndev)
 
 err3:
 	ntb_clear_ctx(ndev);
+	/* A link event since ntb_set_ctx() may have queued link_work. */
+	disable_delayed_work_sync(&nt->link_work);
 err2:
 	debugfs_remove_recursive(nt->debugfs_node_dir);
 	kfree(nt->qp_vec);
