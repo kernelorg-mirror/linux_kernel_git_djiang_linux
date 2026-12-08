@@ -1067,6 +1067,16 @@ static void ntb_transport_link_teardown(struct ntb_transport_ctx *nt)
  * late clear can wipe what the peer writes for the next link-up, and the
  * peer does not write again once it has read ours.
  */
+/* TEST ONLY: delay the link-down teardown to force its order */
+static unsigned int test_cleanup_delay_ms;
+module_param(test_cleanup_delay_ms, uint, 0644);
+MODULE_PARM_DESC(test_cleanup_delay_ms, "TEST ONLY: delay the link teardown");
+
+static noinline void ntb_transport_link_cleanup(struct ntb_transport_ctx *nt)
+{
+	ntb_transport_link_teardown(nt);
+}
+
 static void ntb_transport_event_callback(void *data)
 {
 	struct ntb_transport_ctx *nt = data;
@@ -1094,8 +1104,11 @@ static void ntb_transport_link_work(struct work_struct *work)
 	 * One work item handles both directions, so a link-down's teardown
 	 * always runs before the next link-up's setup.
 	 */
-	if (test_and_clear_bit(NT_LINK_DOWN, &nt->link_flags))
-		ntb_transport_link_teardown(nt);
+	if (test_and_clear_bit(NT_LINK_DOWN, &nt->link_flags)) {
+		if (test_cleanup_delay_ms)
+			msleep(test_cleanup_delay_ms);
+		ntb_transport_link_cleanup(nt);
+	}
 
 	if (ntb_link_is_up(ndev, NULL, NULL) != 1)
 		return;
