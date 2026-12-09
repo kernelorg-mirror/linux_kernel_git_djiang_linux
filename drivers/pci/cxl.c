@@ -25,6 +25,27 @@
 
 #include "pci.h"
 
+/* TEST ONLY: widen the window between reset and restore. */
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX "pci_cxl_test."
+static unsigned int window_delay_ms;
+module_param(window_delay_ms, uint, 0644);
+static unsigned int offline_delay_ms;
+module_param(offline_delay_ms, uint, 0644);
+static bool force_abort;
+module_param(force_abort, bool, 0644);
+static unsigned int unmark_delay_ms;
+module_param(unmark_delay_ms, uint, 0644);
+
+static void cxl_test_unmark_delay(struct pci_dev *pdev)
+{
+	if (!unmark_delay_ms)
+		return;
+	pci_info(pdev, "TEST: unmarked, sleeping %u ms\n", unmark_delay_ms);
+	msleep(unmark_delay_ms);
+	pci_info(pdev, "TEST: unmark window closing\n");
+}
+
 struct cxl_pci_cache {
 	struct cxl_hdm_quiesce quiesce;
 	u16 saved_ctrl2;
@@ -503,6 +524,11 @@ static int cxl_reset_hdm_restore(struct pci_dev *pdev,
 {
 	int rc;
 
+	if (window_delay_ms) {
+		pci_info(pdev, "TEST: window open, sleeping %u ms\n", window_delay_ms);
+		msleep(window_delay_ms);
+		pci_info(pdev, "TEST: window closing\n");
+	}
 	cxl_region_quiesce_lock();
 	rc = cxl_hdm_cache_copy_decoders(&pdev->hdm, snapshot);
 	if (rc)
@@ -661,6 +687,8 @@ int cxl_restore_state_after_pci_reset(struct pci_dev *pdev,
 				rc2);
 	}
 	cxl_reset_hdm_unmark(pdev);
+	if (reset_attempted)
+		cxl_test_unmark_delay(pdev);
 	/* Undo preparation on abort; enable caching after reset only if safe. */
 	if (cache->cache_disabled && (!reset_attempted || (!rc && !rc2)))
 		policy_rc = cxl_reset_restore_cache_policy(pdev, snapshot->dvsec,
@@ -819,6 +847,17 @@ static int cxl_reset_cache_prepare(struct pci_dev *pdev, int dvsec, u16 cap,
 {
 	int rc;
 
+	if (offline_delay_ms) {
+		pci_info(pdev, "TEST: pending, not offline, sleeping %u ms\n",
+			 offline_delay_ms);
+		msleep(offline_delay_ms);
+		pci_info(pdev, "TEST: offline window closing\n");
+	}
+	if (force_abort) {
+		pci_info(pdev, "TEST: forcing reset abort\n");
+		return -EIO;
+	}
+
 	rc = cxl_hdm_quiesce_flush(&cache->quiesce);
 	if (rc || !(cap & PCI_DVSEC_CXL_CACHE_CAPABLE))
 		return rc;
@@ -926,6 +965,7 @@ static int __cxl_reset_execute(struct pci_dev *pdev, int dvsec, u16 cap,
 		pci_err(pdev, "failed to invalidate CPU cache after CXL reset: %d\n", rc2);
 	rc = rc ?: rc2;
 	cxl_reset_hdm_unmark(pdev);
+	cxl_test_unmark_delay(pdev);
 	if (rc)
 		cxl_reset_save_disabled_state(pdev);
 
